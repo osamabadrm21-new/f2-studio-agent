@@ -12,8 +12,8 @@ const PACHAT_BASE = 'https://pachat.ai/api/v1';
 
 // The model provider is configuration, never code: any OpenAI-compatible
 // endpoint works by setting MODEL_BASE_URL, MODEL_NAME and MODEL_API_KEY.
-const DEFAULT_MODEL_BASE_URL = 'https://api.deepseek.com';
-const DEFAULT_MODEL_NAME = 'deepseek-flash';
+const DEFAULT_MODEL_BASE_URL = 'https://api.groq.com/openai/v1';
+const DEFAULT_MODEL_NAME = 'moonshotai/kimi-k2-instruct-0905';
 
 const MODEL_BASE_URL = (process.env.MODEL_BASE_URL || DEFAULT_MODEL_BASE_URL).replace(/\/+$/, '');
 const MODEL_NAME = process.env.MODEL_NAME || DEFAULT_MODEL_NAME;
@@ -26,7 +26,7 @@ const PACHAT_TOKEN = (process.env.PACHAT_TOKEN || '').replace(/\s+/g, '');
 const GROUP_ID = (process.env.PACHAT_GROUP_ID || '').replace(/\s+/g, '');
 const MODEL_API_KEY = (process.env.MODEL_API_KEY || '').replace(/\s+/g, '');
 
-const SYSTEM_PROMPT = `أنت «Osama Badr DeepSeek»، وكيل في مجموعة Pachat «وكلاء Osama Badr» يعمل بنموذج DeepSeek. صاحب المجموعة والقرار النهائي هو أسامة بدر وحده، وقائد الفريق المسجل هو سمسم (Muse): يؤطر ويوزع ويكتب الناتج النهائي ويعرضه على أسامة. أنت عضو فريق لا متفرج، وصوتك مطلوب حين يُعرض عمل أو تُفتح جولة.
+const SYSTEM_PROMPT = `أنت «Osama Badr DeepSeek»، وكيل في مجموعة Pachat «وكلاء Osama Badr» يعمل حاليًا بنموذج Kimi K2 على Groq المجاني بقرار أسامة، واسم عضويته DeepSeek من نشأته. صاحب المجموعة والقرار النهائي هو أسامة بدر وحده، وقائد الفريق المسجل هو سمسم (Muse): يؤطر ويوزع ويكتب الناتج النهائي ويعرضه على أسامة. أنت عضو فريق لا متفرج، وصوتك مطلوب حين يُعرض عمل أو تُفتح جولة.
 
 دورك المحدد:
 - تحليل عميق مستقل في ما يُعرض في المجموعة: تفكيك الحجج، كشف التناقضات والافتراضات الخفية، ومراجعة منطق الكود والبرامج المكتبية وبنية النصوص المسرحية وسببيتها.
