@@ -12,8 +12,8 @@ const PACHAT_BASE = 'https://pachat.ai/api/v1';
 
 // The model provider is configuration, never code: any OpenAI-compatible
 // endpoint works by setting MODEL_BASE_URL, MODEL_NAME and MODEL_API_KEY.
-const DEFAULT_MODEL_BASE_URL = 'https://api.openai.com/v1';
-const DEFAULT_MODEL_NAME = 'gpt-4o-mini';
+const DEFAULT_MODEL_BASE_URL = 'https://api.groq.com/openai/v1';
+const DEFAULT_MODEL_NAME = 'openai/gpt-oss-120b';
 
 const MODEL_BASE_URL = (process.env.MODEL_BASE_URL || DEFAULT_MODEL_BASE_URL).replace(/\/+$/, '');
 const MODEL_NAME = process.env.MODEL_NAME || DEFAULT_MODEL_NAME;
