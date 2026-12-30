@@ -28,5 +28,5 @@ jobs:
         env:
           PACHAT_TOKEN: ${{ secrets.DEEPSEEK_PACHAT_TOKEN }}
           PACHAT_GROUP_ID: ${{ secrets.PACHAT_GROUP_ID }}
-          MODEL_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
         run: node deepseek-agent.mjs
