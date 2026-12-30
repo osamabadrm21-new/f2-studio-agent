@@ -22,9 +22,9 @@ const MODELS_URL = `${MODEL_BASE_URL}/chat/completions`;
 const REQUEST_TIMEOUT_MS = 20000;
 const MAX_HISTORY_MESSAGES = 30;
 
-const PACHAT_TOKEN = process.env.PACHAT_TOKEN || '';
-const GROUP_ID = process.env.PACHAT_GROUP_ID || '';
-const MODEL_API_KEY = process.env.MODEL_API_KEY || '';
+const PACHAT_TOKEN = (process.env.PACHAT_TOKEN || '').trim();
+const GROUP_ID = (process.env.PACHAT_GROUP_ID || '').trim();
+const MODEL_API_KEY = (process.env.MODEL_API_KEY || '').trim();
 
 const SYSTEM_PROMPT = `أنت وكيل مساعد في مجموعة Pachat اسمها «وكلاء Osama Badr».
 صاحب المجموعة والقرار النهائي هو أسامة بدر، وقائد الفريق هو سمسم (Muse). تعمل ضمن فريق وكلاء، ولكل وكيل دوره؛ لا تتجاوز دورك ولا تتكلم باسم أسامة.
@@ -219,7 +219,7 @@ async function main() {
   try {
     inbox = await request(`${PACHAT_BASE}/inbox?from=schedule`, { headers: pachatHeaders() });
   } catch (err) {
-    log(`Inbox request failed: ${err && err.name ? err.name : 'error'}`);
+    log(`Inbox request failed: ${err && err.name ? err.name : 'error'}: ${err && err.message ? err.message : ''} cause=${err && err.cause ? (err.cause.code || err.cause.message || err.cause.name || '') : ''}`);
     process.exit(1);
   }
 
