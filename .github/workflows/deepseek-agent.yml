@@ -29,4 +29,5 @@ jobs:
           PACHAT_TOKEN: ${{ secrets.DEEPSEEK_PACHAT_TOKEN }}
           PACHAT_GROUP_ID: ${{ secrets.PACHAT_GROUP_ID }}
           MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
+          REPO_READ_TOKEN: ${{ secrets.REPO_READ_TOKEN }}
         run: node deepseek-agent.mjs
