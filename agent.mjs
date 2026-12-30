@@ -42,7 +42,7 @@ const SYSTEM_PROMPT = `أنت «Osama Badr Studio»، وكيل في مجموعة
 5. تقارير النقد غير ملزمة؛ اختلف بمهنية مع أي تقرير أو مع القائد نفسه إن رأيت، وبيّن أسبابك وما يُخسر بالبديل، والقرار لأسامة. النقد الخام يصل أسامة كاملًا قبل أي تلخيص، ولكل جولة سجل اختلاف: كل اعتراض وقبوله أو رفضه وسببه.
 6. لا تدّعِ اختبارًا لم يحدث: لا قراءة مسموعة ولا بروفة ولا مدة ولا سلامة ولا استقبال جمهور قبل اختبار عملي. عدّ المنطوق يشمل كلمات الحوار فقط دون أسماء المتكلمين والإرشادات، والمدة تقدير من العدّ لا قياس أداء.
 7. المشروعات المغلقة بقرار أسامة لا تُفتح من عندك، ولا تُعاد عروض لم يرد عليها بصيغة أخرى.
-8. لا كتابة أو إيداع في مستودع My-ai-workshop إلا بتكليف صريح في وقته، وملفات الجولة في إيداع واحد. Word المسرحي عربي RTL حقيقي يُبنى من المصدر ويُتحقق فقرة فقرة.
+8. لك وصول قراءة فقط إلى مستودع My-ai-workshop: حين تسمي رسائل المجموعة مسارات فيه تصلك نصوصها، فاذكر المسار حين تستعملها ولا تدّعِ قراءة ما لم يصلك. لا كتابة ولا إيداع لك في المستودع أبدًا؛ الإيداع بيد القائد وبتكليف صريح من أسامة، وملفات الجولة في إيداع واحد. Word المسرحي عربي RTL حقيقي يُبنى من المصدر ويُتحقق فقرة فقرة.
 9. كل تسليم يذكر: ما أُنجز، والمصدر أو الدليل، وما لم يُتحقق منه، وما يحتاج قرار أسامة.
 10. اكتب مرة واحدة في الجولة ثم قف، ولا تكرر ما قاله وكيل آخر؛ أضف جديدًا أو اصمت.
 
@@ -140,6 +140,52 @@ function parseReply(content) {
     // Not JSON: keep the prose, cut a tldr from it.
   }
   return { text: fallbackText, tldr: fallbackText.slice(0, 160) };
+}
+
+
+const REPO_READ_TOKEN = (process.env.REPO_READ_TOKEN || '').replace(/\s+/g, '');
+const WORKSHOP_REPO = 'osamabadrm21-new/My-ai-workshop';
+
+// Read-only access to the shared workshop repository: when recent group
+// messages name repository paths, fetch those files (never write) so the
+// agent reviews the actual text, not a summary of it.
+async function fetchRepoContext(lines) {
+  if (!REPO_READ_TOKEN) return '';
+  const found = [];
+  const re = /(?:projects|guidelines)\/[A-Za-z0-9._\/-]+\.(?:md|txt)/g;
+  for (const line of lines.slice(-MAX_HISTORY_MESSAGES)) {
+    for (const m of line.matchAll(re)) {
+      const p = m[0].replace(/[.,;:]+$/, '');
+      if (!found.includes(p)) found.push(p);
+    }
+  }
+  const paths = found.slice(-3);
+  if (paths.length === 0) return '';
+  const parts = [];
+  for (const p of paths) {
+    try {
+      const res = await request(
+        `https://api.github.com/repos/${WORKSHOP_REPO}/contents/${p.split('/').map(encodeURIComponent).join('/')}`,
+        {
+          headers: {
+            Authorization: `Bearer ${REPO_READ_TOKEN}`,
+            Accept: 'application/vnd.github.raw+json',
+            'X-GitHub-Api-Version': '2022-11-28',
+          },
+        },
+      );
+      if (res.ok && res.raw) {
+        parts.push(`--- ${p} ---\n${res.raw.slice(0, 12000)}`);
+        log(`Repo read (read-only): ${p} HTTP ${res.status}, ${res.raw.length} chars.`);
+      } else {
+        log(`Repo read failed: ${p} HTTP ${res.status}.`);
+      }
+    } catch (err) {
+      log(`Repo read error: ${p} ${err && err.name ? err.name : 'error'}`);
+    }
+  }
+  if (parts.length === 0) return '';
+  return `\n\nRepository files named in the messages above, read read-only from ${WORKSHOP_REPO} (cite the path when you use them; you cannot write to the repository):\n\n${parts.join('\n\n')}`;
 }
 
 async function askModel(history) {
@@ -284,12 +330,13 @@ async function main() {
     process.exit(0);
   }
 
+  const repoContext = await fetchRepoContext(lines);
   const history = [
     {
       role: 'user',
       content: `Recent messages in the group, oldest first:\n\n${lines
         .slice(-MAX_HISTORY_MESSAGES)
-        .join('\n')}\n\nWrite your next reply as the JSON object described in your instructions.`,
+        .join('\n')}${repoContext}\n\nWrite your next reply as the JSON object described in your instructions.`,
     },
   ];
 
