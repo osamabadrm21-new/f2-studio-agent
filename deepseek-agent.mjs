@@ -25,7 +25,7 @@ const MAX_HISTORY_MESSAGES = 12;
 // tokenizes densely, so the whole request is budgeted in characters:
 // system prompt (~3.6k) + history/repo context (<=7k) + reply (<=500 tokens).
 const MAX_MESSAGE_CHARS = 1500;
-const MAX_CONTEXT_CHARS = 7000;
+const MAX_CONTEXT_CHARS = 5500;
 const MAX_REPO_FILES = 2;
 const MAX_REPO_FILE_CHARS = 3000;
 const SELF_NAME = 'Osama Badr DeepSeek';
@@ -230,10 +230,12 @@ async function fetchRepoContext(lines) {
 async function askModel(contextText) {
   // On a size/rate refusal, shrink the context and ask again; repeating the
   // identical oversized request can never succeed under a TPM cap.
-  for (const cap of [MAX_CONTEXT_CHARS, 4500, 2500]) {
+  for (const cap of [MAX_CONTEXT_CHARS, 3500, 2000]) {
     const reply = await askModelOnce(capText(contextText, cap));
     if (reply !== 'shrink') return reply;
-    log(`Model refused the request size; retrying with context capped at ${cap} chars.`);
+    // TPM is a per-minute budget: wait out the window before the smaller retry.
+    log('Model refused for size/rate; waiting 65s, then retrying with smaller context.');
+    await new Promise((resolve) => setTimeout(resolve, 65000));
   }
   return null;
 }
@@ -246,7 +248,7 @@ async function askModelOnce(contextText) {
       { role: 'user', content: contextText },
     ],
     temperature: 0.7,
-    max_tokens: 500,
+    max_tokens: 1000,
   };
 
   let res = await request(MODELS_URL, {
@@ -256,7 +258,7 @@ async function askModelOnce(contextText) {
       'Content-Type': 'application/json',
       Accept: 'application/json',
     },
-    body: JSON.stringify({ ...base, response_format: { type: 'json_object' } }),
+    body: JSON.stringify(base),
   });
 
   if (res.status === 413 || res.status === 429) {
@@ -264,19 +266,6 @@ async function askModelOnce(contextText) {
     return 'shrink';
   }
 
-  // Some models reject response_format; ask again without it.
-  if (!res.ok && res.status >= 400 && res.status < 500) {
-    summarize(`Model call with JSON mode failed: HTTP ${res.status} ${snippet(res.raw)}`);
-    res = await request(MODELS_URL, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${MODEL_API_KEY}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify(base),
-    });
-  }
 
   if (res.status === 413 || res.status === 429) {
     summarize(`Model call refused for size/rate: HTTP ${res.status}.`);
