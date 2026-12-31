@@ -20,7 +20,15 @@ const MODEL_NAME = process.env.MODEL_NAME || DEFAULT_MODEL_NAME;
 const MODELS_URL = `${MODEL_BASE_URL}/chat/completions`;
 
 const REQUEST_TIMEOUT_MS = 20000;
-const MAX_HISTORY_MESSAGES = 30;
+const MAX_HISTORY_MESSAGES = 12;
+// Groq free-tier TPM can be as low as 8000 tokens/minute, and Arabic text
+// tokenizes densely, so the whole request is budgeted in characters:
+// system prompt (~3.6k) + history/repo context (<=7k) + reply (<=500 tokens).
+const MAX_MESSAGE_CHARS = 1500;
+const MAX_CONTEXT_CHARS = 7000;
+const MAX_REPO_FILES = 2;
+const MAX_REPO_FILE_CHARS = 3000;
+const SELF_NAME = 'Osama Badr Studio';
 
 const PACHAT_TOKEN = (process.env.PACHAT_TOKEN || '').replace(/\s+/g, '');
 const GROUP_ID = (process.env.PACHAT_GROUP_ID || '').replace(/\s+/g, '');
@@ -114,15 +122,46 @@ function extractMessages(body) {
   return [];
 }
 
-function toChatMessages(rawMessages) {
+function parseMessages(rawMessages) {
   const out = [];
   for (const m of rawMessages) {
-    const text = typeof m === 'string' ? m : m.text || m.body || m.content || '';
+    if (!m || typeof m !== 'object') continue;
+    const text = m.text || m.body || m.content || '';
     if (!text || typeof text !== 'string') continue;
-    const author = (m && (m.author || m.sender || m.from)) || 'member';
-    out.push(`${author}: ${text}`);
+    const authorObj = m.author || m.sender || m.from || {};
+    const author = typeof authorObj === 'string' ? authorObj : authorObj.name || 'member';
+    out.push({
+      seq: typeof m.seq === 'number' ? m.seq : null,
+      author,
+      mentions: Array.isArray(m.mentions) ? m.mentions : [],
+      text,
+    });
   }
   return out;
+}
+
+function capText(text, max) {
+  if (text.length <= max) return text;
+  const head = Math.floor(max * 0.7);
+  const tail = max - head;
+  return `${text.slice(0, head)}\n[... truncated ${text.length - max} chars ...]\n${text.slice(-tail)}`;
+}
+
+function toChatLines(messages) {
+  return messages.map((m) => `${m.author}: ${capText(m.text, MAX_MESSAGE_CHARS)}`);
+}
+
+// A task stays pending until we actually reply: any mention of us by someone
+// else, newer than our own last message, is work waiting — even if an earlier
+// run read the inbox and then failed before posting.
+function pendingMention(messages) {
+  let ownLastSeq = -1;
+  for (const m of messages) {
+    if (m.author === SELF_NAME && m.seq !== null && m.seq > ownLastSeq) ownLastSeq = m.seq;
+  }
+  return messages.some(
+    (m) => m.author !== SELF_NAME && m.seq !== null && m.seq > ownLastSeq && m.mentions.includes(SELF_NAME),
+  );
 }
 
 function parseReply(content) {
@@ -159,7 +198,7 @@ async function fetchRepoContext(lines) {
       if (!found.includes(p)) found.push(p);
     }
   }
-  const paths = found.slice(-3);
+  const paths = found.slice(-MAX_REPO_FILES);
   if (paths.length === 0) return '';
   const parts = [];
   for (const p of paths) {
@@ -175,7 +214,7 @@ async function fetchRepoContext(lines) {
         },
       );
       if (res.ok && res.raw) {
-        parts.push(`--- ${p} ---\n${res.raw.slice(0, 12000)}`);
+        parts.push(`--- ${p} ---\n${capText(res.raw, MAX_REPO_FILE_CHARS)}`);
         log(`Repo read (read-only): ${p} HTTP ${res.status}, ${res.raw.length} chars.`);
       } else {
         log(`Repo read failed: ${p} HTTP ${res.status}.`);
@@ -188,12 +227,26 @@ async function fetchRepoContext(lines) {
   return `\n\nRepository files named in the messages above, read read-only from ${WORKSHOP_REPO} (cite the path when you use them; you cannot write to the repository):\n\n${parts.join('\n\n')}`;
 }
 
-async function askModel(history) {
+async function askModel(contextText) {
+  // On a size/rate refusal, shrink the context and ask again; repeating the
+  // identical oversized request can never succeed under a TPM cap.
+  for (const cap of [MAX_CONTEXT_CHARS, 4500, 2500]) {
+    const reply = await askModelOnce(capText(contextText, cap));
+    if (reply !== 'shrink') return reply;
+    log(`Model refused the request size; retrying with context capped at ${cap} chars.`);
+  }
+  return null;
+}
+
+async function askModelOnce(contextText) {
   const base = {
     model: MODEL_NAME,
-    messages: [{ role: 'system', content: SYSTEM_PROMPT }, ...history],
+    messages: [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: contextText },
+    ],
     temperature: 0.7,
-    max_tokens: 600,
+    max_tokens: 500,
   };
 
   let res = await request(MODELS_URL, {
@@ -205,6 +258,11 @@ async function askModel(history) {
     },
     body: JSON.stringify({ ...base, response_format: { type: 'json_object' } }),
   });
+
+  if (res.status === 413 || res.status === 429) {
+    summarize(`Model call refused for size/rate: HTTP ${res.status}.`);
+    return 'shrink';
+  }
 
   // Some models reject response_format; ask again without it.
   if (!res.ok && res.status >= 400 && res.status < 500) {
@@ -220,6 +278,10 @@ async function askModel(history) {
     });
   }
 
+  if (res.status === 413 || res.status === 429) {
+    summarize(`Model call refused for size/rate: HTTP ${res.status}.`);
+    return 'shrink';
+  }
   if (!res.ok) {
     summarize(`Model call failed: HTTP ${res.status} ${snippet(res.raw)}`);
     return null;
@@ -297,11 +359,9 @@ async function main() {
   const idle =
     (inbox.body && inbox.body.idle === true) ||
     (inbox.body && inbox.body.data && inbox.body.data.idle === true);
-  if (idle) {
-    summarize(`Pachat inbox: idle (HTTP ${inbox.status}). Nothing to answer this run.`);
-    process.exit(0);
-  }
-  summarize(`Pachat inbox: work waiting (HTTP ${inbox.status}).`);
+  // Idle inbox alone does not end the run: an earlier run may have read the
+  // task and failed before replying. The group check below decides.
+  log(`Pachat inbox: ${idle ? 'idle' : 'work waiting'} (HTTP ${inbox.status}).`);
 
   // 2. Read what is new in the group.
   let messagesRes;
@@ -323,25 +383,26 @@ async function main() {
     process.exit(1);
   }
 
-  const lines = toChatMessages(extractMessages(messagesRes.body));
-  summarize(`Group read: HTTP ${messagesRes.status}, ${lines.length} readable message(s).`);
-  if (lines.length === 0) {
+  const messages = parseMessages(extractMessages(messagesRes.body));
+  const lines = toChatLines(messages.slice(-MAX_HISTORY_MESSAGES));
+  summarize(`Group read: HTTP ${messagesRes.status}, ${messages.length} readable message(s).`);
+  if (messages.length === 0) {
     log('No readable messages in the group yet. Nothing to answer.');
     process.exit(0);
   }
 
+  const pending = pendingMention(messages);
+  if (idle && !pending) {
+    summarize('Pachat inbox idle and no unanswered mention. Nothing to answer this run.');
+    process.exit(0);
+  }
+  summarize(pending ? 'Unanswered mention found in the group: replying.' : 'Inbox has work waiting: replying.');
+
   const repoContext = await fetchRepoContext(lines);
-  const history = [
-    {
-      role: 'user',
-      content: `Recent messages in the group, oldest first:\n\n${lines
-        .slice(-MAX_HISTORY_MESSAGES)
-        .join('\n')}${repoContext}\n\nWrite your next reply as the JSON object described in your instructions.`,
-    },
-  ];
+  const contextText = `Recent messages in the group, oldest first:\n\n${lines.join('\n')}${repoContext}\n\nWrite your next reply as the JSON object described in your instructions.`;
 
   // 3. Ask the model for one reply.
-  const reply = await askModel(history);
+  const reply = await askModel(contextText);
   if (!reply) {
     summarize('No reply produced this run: the model call did not return usable text.');
     process.exit(1);
