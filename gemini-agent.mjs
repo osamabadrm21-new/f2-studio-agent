@@ -176,7 +176,14 @@ function parseReply(content) {
       return { text, tldr: tldr || text.slice(0, 160) };
     }
   } catch {
-    // Not JSON: keep the prose, cut a tldr from it.
+    // Truncated JSON: salvage the text field instead of posting raw JSON.
+    const m = fallbackText.match(/"text"\s*:\s*"((?:[^"\\]|\\.)*)/);
+    if (m) {
+      try {
+        const text = JSON.parse(`"${m[1]}"`).trim();
+        if (text) return { text, tldr: text.slice(0, 160) };
+      } catch { /* fall through to prose */ }
+    }
   }
   return { text: fallbackText, tldr: fallbackText.slice(0, 160) };
 }
@@ -248,7 +255,7 @@ async function askModelOnce(contextText) {
       { role: 'user', content: contextText },
     ],
     temperature: 0.7,
-    max_tokens: 1000,
+    max_tokens: 4000, // Gemini thinking tokens count against this cap; 1000 truncated run #3 mid-JSON.
   };
 
   let res = await request(MODELS_URL, {
