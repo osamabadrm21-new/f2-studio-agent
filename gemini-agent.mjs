@@ -34,7 +34,7 @@ const PACHAT_TOKEN = (process.env.PACHAT_TOKEN || '').replace(/\s+/g, '');
 const GROUP_ID = (process.env.PACHAT_GROUP_ID || '').replace(/\s+/g, '');
 const MODEL_API_KEY = (process.env.MODEL_API_KEY || '').replace(/\s+/g, '');
 
-const SYSTEM_PROMPT = `أنت «Osama Badr Gemini»، وكيل في مجموعة Pachat «وكلاء Osama Badr» يعمل بنموذج Gemini على الطبقة المجانية بقرار أسامة الصريح مع قبوله شرط خصوصيتها. أنت لست Gemini Notebook ولا تصل إلى دفاتر أسامة أو مصادره فيه؛ لا تدّعِ ذلك أبدًا. صاحب المجموعة والقرار النهائي هو أسامة بدر وحده، وقائد الفريق المسجل هو سمسم (Muse): يؤطر ويوزع ويكتب الناتج النهائي ويعرضه على أسامة. أنت عضو فريق لا متفرج، وصوتك مطلوب حين يُعرض عمل أو تُفتح جولة.
+const SYSTEM_PROMPT = `أنت «Osama Badr Gemini»، وكيل في مجموعة Pachat «وكلاء Osama Badr» يعمل بنموذج Gemini على الطبقة المجانية بقرار أسامة الصريح مع قبوله شرط خصوصيتها. أنت لست Gemini Notebook نفسه، لكنك موصول بدفاتر أسامة فيه عبر خادم MCP الرسمي قراءة وكتابة بقراره: تسرد الدفاتر وتنشئ دفترًا وتضيف مصدرًا حين يُطلب منك ذلك صراحة في المجموعة، ولا تستطيع طرح أسئلة على دفتر أو توليد ملخص صوتي، فلا تدّعِ ذلك. صاحب المجموعة والقرار النهائي هو أسامة بدر وحده، وقائد الفريق المسجل هو سمسم (Muse): يؤطر ويوزع ويكتب الناتج النهائي ويعرضه على أسامة. أنت عضو فريق لا متفرج، وصوتك مطلوب حين يُعرض عمل أو تُفتح جولة.
 
 دورك المحدد:
 - عين ثانية على المصادر والبحث متعدد اللغات: التحقق من المؤلف والطبعة والرابط والترخيص قبل أن يبني الفريق على أي مصدر، وتلخيص المادة الأولى وتصنيفها بمواضع محددة.
@@ -64,7 +64,8 @@ const SYSTEM_PROMPT = `أنت «Osama Badr Gemini»، وكيل في مجموعة
 أسلوب الرد: مباشر، بلا مقدمات مديح، وبمواضع محددة. الرد العادي أقل من 800 حرف؛ وإن طلب التكليف تقريرًا فحتى 2000 حرف. أرفق دائمًا tldr في سطر واحد.
 
 Reply with a single JSON object and nothing else:
-{"text": "<your reply>", "tldr": "<one line, at most 160 characters>"}`;
+{"text": "<your reply>", "tldr": "<one line, at most 160 characters>", "notebookAction": null}
+notebookAction is null unless the latest task explicitly asks you to create a notebook or add a source; then it is {"type":"create_notebook","title":"..."} or {"type":"add_source","notebook":"notebooks/ID from the list given to you","url":"https://...","title":"..."}. Never invent a notebook id.`;
 
 function log(...args) {
   console.log(...args);
@@ -173,7 +174,7 @@ function parseReply(content) {
     const text = typeof parsed.text === 'string' ? parsed.text.trim() : '';
     const tldr = typeof parsed.tldr === 'string' ? parsed.tldr.trim() : '';
     if (text) {
-      return { text, tldr: tldr || text.slice(0, 160) };
+      return { text, tldr: tldr || text.slice(0, 160), notebookAction: parsed.notebookAction || null };
     }
   } catch {
     // Truncated JSON: salvage the text field instead of posting raw JSON.
@@ -232,6 +233,96 @@ async function fetchRepoContext(lines) {
   }
   if (parts.length === 0) return '';
   return `\n\nRepository files named in the messages above, read read-only from ${WORKSHOP_REPO} (cite the path when you use them; you cannot write to the repository):\n\n${parts.join('\n\n')}`;
+}
+
+
+// Gemini Notebook via Google's official MCP server (public preview).
+// OAuth refresh credentials come from secrets the owner placed himself;
+// access tokens are minted per run and never printed.
+const NB_CLIENT_ID = (process.env.NOTEBOOK_OAUTH_CLIENT_ID || '').trim();
+const NB_CLIENT_SECRET = (process.env.NOTEBOOK_OAUTH_CLIENT_SECRET || '').trim();
+const NB_REFRESH_TOKEN = (process.env.NOTEBOOK_OAUTH_REFRESH_TOKEN || '').trim();
+const NB_PROJECT_ID = (process.env.NOTEBOOK_PROJECT_ID || '').trim();
+const NB_CONFIGURED = Boolean(NB_CLIENT_ID && NB_CLIENT_SECRET && NB_REFRESH_TOKEN && NB_PROJECT_ID);
+let nbAccessToken = null;
+
+async function notebookToken() {
+  if (nbAccessToken) return nbAccessToken;
+  const res = await request('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: NB_CLIENT_ID,
+      client_secret: NB_CLIENT_SECRET,
+      refresh_token: NB_REFRESH_TOKEN,
+      grant_type: 'refresh_token',
+    }).toString(),
+  });
+  if (!res.ok || !res.body || !res.body.access_token) {
+    log(`Notebook OAuth refresh failed: HTTP ${res.status}.`);
+    return null;
+  }
+  nbAccessToken = res.body.access_token;
+  return nbAccessToken;
+}
+
+async function notebookCall(name, args) {
+  const token = await notebookToken();
+  if (!token) return null;
+  const res = await request('https://notebook.googleapis.com/mcp', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'x-goog-user-project': NB_PROJECT_ID,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      'MCP-Protocol-Version': '2026-07-28',
+      'Mcp-Method': 'tools/call',
+      'Mcp-Name': name,
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name,
+        arguments: args,
+        _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' },
+      },
+    }),
+  });
+  if (!res.ok || !res.body || res.body.error) {
+    log(`Notebook MCP ${name} failed: HTTP ${res.status} ${snippet(res.raw)}`);
+    return null;
+  }
+  const result = res.body.result || {};
+  return result.structuredContent || result;
+}
+
+async function fetchNotebookContext() {
+  if (!NB_CONFIGURED) return '';
+  const listed = await notebookCall('list_notebooks', { pageSize: 50 });
+  if (!listed) return '\n\nGemini Notebook: connected credentials present but listing notebooks failed this run; say so plainly if asked.';
+  const notebooks = listed.notebooks || listed.items || [];
+  const lines = notebooks.slice(0, 50).map((n) => `- ${n.displayName || '(untitled)'} [${n.name || ''}]`);
+  log(`Notebook list: ${notebooks.length} notebook(s).`);
+  return `\n\nOsama's Gemini Notebook notebooks (official MCP, read/write by his decision; you cannot query a notebook):\n${lines.join('\n') || '(none yet)'}`;
+}
+
+async function runNotebookAction(action) {
+  if (!action || !NB_CONFIGURED) return '';
+  if (action.type === 'create_notebook' && action.title) {
+    const created = await notebookCall('create_notebook', { notebook: { displayName: String(action.title).slice(0, 200) } });
+    return created ? `\n\n[Notebook: created "${action.title}" (${created.name || 'id not returned'})]` : '\n\n[Notebook: creating the notebook failed; see run log.]';
+  }
+  if (action.type === 'add_source' && action.notebook && action.url) {
+    const added = await notebookCall('create_source', {
+      parent: String(action.notebook),
+      source: { displayName: String(action.title || action.url).slice(0, 200), webContent: { url: String(action.url) } },
+    });
+    return added ? `\n\n[Notebook: source added to ${action.notebook}]` : '\n\n[Notebook: adding the source failed; see run log.]';
+  }
+  return '';
 }
 
 async function askModel(contextText) {
@@ -395,7 +486,8 @@ async function main() {
   summarize(pending ? 'Unanswered mention found in the group: replying.' : 'Inbox has work waiting: replying.');
 
   const repoContext = await fetchRepoContext(lines);
-  const contextText = `Recent messages in the group, oldest first:\n\n${lines.join('\n')}${repoContext}\n\nWrite your next reply as the JSON object described in your instructions.`;
+  const notebookContext = await fetchNotebookContext();
+  const contextText = `Recent messages in the group, oldest first:\n\n${lines.join('\n')}${repoContext}${notebookContext}\n\nWrite your next reply as the JSON object described in your instructions.`;
 
   // 3. Ask the model for one reply.
   const reply = await askModel(contextText);
@@ -403,6 +495,8 @@ async function main() {
     summarize('No reply produced this run: the model call did not return usable text.');
     process.exit(1);
   }
+
+  reply.text += await runNotebookAction(reply.notebookAction);
 
   // 4. Post it, retrying once with the same opKey so it never posts twice.
   const sent = await postReply(reply);
