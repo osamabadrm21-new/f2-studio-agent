@@ -30,4 +30,8 @@ jobs:
           PACHAT_GROUP_ID: ${{ secrets.PACHAT_GROUP_ID }}
           MODEL_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           REPO_READ_TOKEN: ${{ secrets.REPO_READ_TOKEN }}
+          NOTEBOOK_OAUTH_CLIENT_ID: ${{ secrets.NOTEBOOK_OAUTH_CLIENT_ID }}
+          NOTEBOOK_OAUTH_CLIENT_SECRET: ${{ secrets.NOTEBOOK_OAUTH_CLIENT_SECRET }}
+          NOTEBOOK_OAUTH_REFRESH_TOKEN: ${{ secrets.NOTEBOOK_OAUTH_REFRESH_TOKEN }}
+          NOTEBOOK_PROJECT_ID: ${{ secrets.NOTEBOOK_PROJECT_ID }}
         run: node gemini-agent.mjs
