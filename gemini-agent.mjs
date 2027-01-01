@@ -19,7 +19,7 @@ const MODEL_BASE_URL = (process.env.MODEL_BASE_URL || DEFAULT_MODEL_BASE_URL).re
 const MODEL_NAME = process.env.MODEL_NAME || DEFAULT_MODEL_NAME;
 const MODELS_URL = `${MODEL_BASE_URL}/chat/completions`;
 
-const REQUEST_TIMEOUT_MS = 90000; // Gemini free tier can think longer than Groq; 20s aborted run #1.
+const REQUEST_TIMEOUT_MS = 180000; // Gemini free tier can think longer than Groq; 20s aborted run #1.
 const MAX_HISTORY_MESSAGES = 12;
 // Groq free-tier TPM can be as low as 8000 tokens/minute, and Arabic text
 // tokenizes densely, so the whole request is budgeted in characters:
