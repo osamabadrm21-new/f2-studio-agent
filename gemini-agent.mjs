@@ -239,10 +239,10 @@ async function fetchRepoContext(lines) {
 // Gemini Notebook via Google's official MCP server (public preview).
 // OAuth refresh credentials come from secrets the owner placed himself;
 // access tokens are minted per run and never printed.
-const NB_CLIENT_ID = (process.env.NOTEBOOK_OAUTH_CLIENT_ID || '').trim();
-const NB_CLIENT_SECRET = (process.env.NOTEBOOK_OAUTH_CLIENT_SECRET || '').trim();
-const NB_REFRESH_TOKEN = (process.env.NOTEBOOK_OAUTH_REFRESH_TOKEN || '').trim();
-const NB_PROJECT_ID = (process.env.NOTEBOOK_PROJECT_ID || '').trim();
+const NB_CLIENT_ID = (process.env.NOTEBOOK_OAUTH_CLIENT_ID || '').replace(/\s+/g, '');
+const NB_CLIENT_SECRET = (process.env.NOTEBOOK_OAUTH_CLIENT_SECRET || '').replace(/\s+/g, '');
+const NB_REFRESH_TOKEN = (process.env.NOTEBOOK_OAUTH_REFRESH_TOKEN || '').replace(/\s+/g, '');
+const NB_PROJECT_ID = (process.env.NOTEBOOK_PROJECT_ID || '').replace(/\s+/g, '');
 const NB_CONFIGURED = Boolean(NB_CLIENT_ID && NB_CLIENT_SECRET && NB_REFRESH_TOKEN && NB_PROJECT_ID);
 let nbAccessToken = null;
 
@@ -259,7 +259,7 @@ async function notebookToken() {
     }).toString(),
   });
   if (!res.ok || !res.body || !res.body.access_token) {
-    log(`Notebook OAuth refresh failed: HTTP ${res.status}.`);
+    log(`Notebook OAuth refresh failed: HTTP ${res.status} ${snippet(res.raw)}`);
     return null;
   }
   nbAccessToken = res.body.access_token;
